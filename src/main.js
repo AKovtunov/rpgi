@@ -6,18 +6,14 @@ import { Projectile } from './game/Projectile.js';
 import { Map } from './game/Map.js';
 import { SoundSystem } from './game/SoundSystem.js';
 import { ParticleSystem } from './game/ParticleSystem.js';
+import { Mesh } from './graphics/Mesh.js';
 
 // UI Elements
-const hpVal = document.getElementById('hp-val');
-const manaVal = document.getElementById('mana-val');
-const potionVal = document.getElementById('potion-val');
 const lvlVal = document.getElementById('lvl-val');
-const xpVal = document.getElementById('xp-val');
 const strVal = document.getElementById('str-val');
 const dexVal = document.getElementById('dex-val');
 const vitVal = document.getElementById('vit-val');
 const eneVal = document.getElementById('ene-val');
-const enemyHpVal = document.getElementById('enemy-hp-val');
 const combatLog = document.getElementById('combat-log');
 const canvas = document.getElementById('gfx-canvas');
 
@@ -41,10 +37,13 @@ player.cooldown = 0;
 player.maxMana = 20; // Added for mana management
 player.mana = 20;     // Added for mana management
 player.energy = 5;    // Added for projectile damage scaling
+player.z = 0.5; // Lift player up
+player.scale = 0.4;
 
 let enemies = [];
 let projectiles = [];
 let level = 1;
+let cubeMesh = null; // Shared mesh
 
 function logMessage(msg) {
     const li = document.createElement('li');
@@ -68,12 +67,14 @@ function spawnEnemies() {
             enemy.speed = 0.008 + (level * 0.001);
             enemy.cooldown = 0;
             enemy.experienceValue = 20 + (level * 5);
+            enemy.z = 0.5;
+            enemy.scale = 0.4;
+            enemy.mesh = cubeMesh; // Assign mesh
             enemies.push(enemy);
         }
     });
     logMessage(`Dungeon generated with ${enemies.length} enemies.`);
 }
-spawnEnemies();
 
 // Input State
 const keys = {};
@@ -107,6 +108,10 @@ window.addEventListener('mousemove', (e) => {
 const renderer = new Renderer(canvas);
 renderer.init().then(() => {
     console.log("WebGPU Initialized");
+    // Create shared mesh
+    cubeMesh = Mesh.createCube(renderer.device);
+    player.mesh = cubeMesh;
+    spawnEnemies(); // Respawn to assign mesh
 }).catch(err => {
     console.error("WebGPU Init Failed:", err);
     logMessage("Error: WebGPU not supported or failed to initialize.");
@@ -195,7 +200,9 @@ function update() {
 
         const speed = 0.04;
         const p = new Projectile(player.x, player.y, dx * speed, dy * speed, Dice.d6() + player.energy, 120, [1.0, 0.5, 0.0]);
-        p.scale = 0.5; // Smaller projectile
+        p.scale = 0.2; // Smaller projectile
+        p.z = 0.5;
+        p.mesh = cubeMesh;
         projectiles.push(p);
         logMessage("Cast Fireball!");
     }
@@ -308,28 +315,73 @@ function update() {
     particles.update();
 
     // UI Updates
-    hpVal.textContent = `${player.hp} / ${player.maxHp}`;
-    manaVal.textContent = `${player.mana} / ${player.maxMana}`;
-    potionVal.textContent = `${player.potions}`;
+    const hpPercent = (player.hp / player.maxHp) * 100;
+    const manaPercent = (player.mana / player.maxMana) * 100;
+    const xpPercent = (player.experience / player.nextLevelXp) * 100;
+
+    document.getElementById('hp-fill').style.height = `${hpPercent}%`;
+    document.getElementById('hp-text').textContent = `${player.hp}`;
+
+    document.getElementById('mana-fill').style.height = `${manaPercent}%`;
+    document.getElementById('mana-text').textContent = `${player.mana}`;
+
+    document.getElementById('potion-count').textContent = `${player.potions}`;
+    document.getElementById('xp-bar-fill').style.width = `${xpPercent}%`;
+
+    // Stats Panel
     lvlVal.textContent = `${player.level}`;
-    xpVal.textContent = `${player.experience} / ${player.nextLevelXp}`;
     strVal.textContent = `${player.strength}`;
     dexVal.textContent = `${player.dexterity}`;
     vitVal.textContent = `${player.vitality}`;
     eneVal.textContent = `${player.energy}`;
 
-    if (enemies.length > 0) {
-        enemyHpVal.textContent = `${enemies[0].hp} / ${enemies[0].maxHp}`;
-    } else {
-        enemyHpVal.textContent = "Dead";
-    }
+    // Minimap
+    const mmCanvas = document.getElementById('minimap');
+    const mmCtx = mmCanvas.getContext('2d');
+    mmCtx.fillStyle = '#000';
+    mmCtx.fillRect(0, 0, mmCanvas.width, mmCanvas.height);
+
+    const mmScale = 4; // Pixels per tile
+    const mmOffsetX = mmCanvas.width / 2 - (player.x / map.tileSize) * mmScale;
+    const mmOffsetY = mmCanvas.height / 2 - (player.y / map.tileSize) * mmScale;
+
+    // Draw Rooms
+    mmCtx.fillStyle = '#444';
+    map.rooms.forEach(room => {
+        mmCtx.fillRect(
+            mmOffsetX + room.x * mmScale,
+            mmOffsetY + room.y * mmScale,
+            room.w * mmScale,
+            room.h * mmScale
+        );
+    });
+
+    // Draw Player
+    mmCtx.fillStyle = '#0f0';
+    mmCtx.beginPath();
+    mmCtx.arc(mmCanvas.width / 2, mmCanvas.height / 2, 3, 0, Math.PI * 2);
+    mmCtx.fill();
+
+    // Draw Enemies
+    mmCtx.fillStyle = '#f00';
+    enemies.forEach(enemy => {
+        const ex = mmOffsetX + (enemy.x / map.tileSize) * mmScale;
+        const ey = mmOffsetY + (enemy.y / map.tileSize) * mmScale;
+        // Only draw if within bounds
+        if (ex > 0 && ex < mmCanvas.width && ey > 0 && ey < mmCanvas.height) {
+            mmCtx.fillRect(ex - 2, ey - 2, 4, 4);
+        }
+    });
+
+    // Enemy HP logic removed as UI element is gone for now
+
 }
 
 // Game Loop
 function gameLoop() {
     update();
 
-    if (renderer.device) {
+    if (renderer.device && cubeMesh) {
         // Camera: Center on player
         const camera = { x: player.x, y: player.y };
 
@@ -339,26 +391,32 @@ function gameLoop() {
         // Filter tiles near player (simple culling)
         const visibleTiles = tiles.filter(t => Math.abs(t.x - player.x) < 1.5 && Math.abs(t.y - player.y) < 1.5);
 
+        // Assign mesh to tiles
+        visibleTiles.forEach(t => {
+            t.mesh = cubeMesh;
+            t.scale = 0.1; // map.tileSize is 0.1
+            if (t.isWall) {
+                t.z = 0.1; // Lift wall
+                // t.scaleZ = 0.2? We only have uniform scale.
+                // Uniform scale means wall is small cube floating?
+                // We need non-uniform scale for walls to look good.
+                // But for now, just uniform cubes.
+            } else {
+                t.z = -0.05; // Floor lower
+            }
+        });
+
         // Get particles
         const visibleParticles = particles.getRenderableParticles();
+        visibleParticles.forEach(p => {
+            p.mesh = cubeMesh;
+            p.z = 0.2;
+        });
 
         const renderList = [...visibleTiles, player, ...enemies, ...projectiles, ...visibleParticles];
 
-        // Adjust positions relative to camera for rendering
-        // We can't modify the objects themselves, so we need a way to tell renderer about camera.
-        // Or we create a temporary list of "Renderable" objects with adjusted coords.
-        const viewList = renderList.map(ent => ({
-            x: ent.x - camera.x,
-            y: ent.y - camera.y,
-            color: ent.color,
-            flashTime: ent.flashTime,
-            isDead: ent.isDead,
-            name: ent.name,
-            scale: ent.scale // Pass scale
-        }));
-
         // Apply flash/dead colors
-        viewList.forEach(ent => {
+        renderList.forEach(ent => {
             if (ent.isDead) {
                 ent.color = [0.5, 0.5, 0.5];
             } else if (ent.flashTime > 0) {
@@ -366,7 +424,7 @@ function gameLoop() {
             }
         });
 
-        renderer.render(viewList);
+        renderer.render(renderList, camera);
     }
     requestAnimationFrame(gameLoop);
 }

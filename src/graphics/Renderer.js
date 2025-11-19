@@ -1,3 +1,5 @@
+import { Mat4 } from '../math/Mat4.js';
+
 export class Renderer {
     constructor(canvas) {
         this.canvas = canvas;
@@ -6,21 +8,15 @@ export class Renderer {
         this.context = null;
         this.pipeline = null;
         this.format = navigator.gpu.getPreferredCanvasFormat();
+        this.depthTexture = null;
     }
 
     async init() {
-        if (!navigator.gpu) {
-            throw new Error("WebGPU not supported on this browser.");
-        }
-
+        if (!navigator.gpu) throw new Error("WebGPU not supported.");
         this.adapter = await navigator.gpu.requestAdapter();
-        if (!this.adapter) {
-            throw new Error("No appropriate GPUAdapter found.");
-        }
-
+        if (!this.adapter) throw new Error("No GPUAdapter found.");
         this.device = await this.adapter.requestDevice();
         this.context = this.canvas.getContext("webgpu");
-
         this.context.configure({
             device: this.device,
             format: this.format,
@@ -28,6 +24,19 @@ export class Renderer {
         });
 
         await this.createPipeline();
+        this.createDepthTexture();
+
+        // Handle resize
+        window.addEventListener('resize', () => this.createDepthTexture());
+    }
+
+    createDepthTexture() {
+        if (this.depthTexture) this.depthTexture.destroy();
+        this.depthTexture = this.device.createTexture({
+            size: [this.canvas.width, this.canvas.height],
+            format: 'depth24plus',
+            usage: GPUTextureUsage.RENDER_ATTACHMENT,
+        });
     }
 
     async createPipeline() {
@@ -36,30 +45,14 @@ export class Renderer {
             code: await (await fetch('./src/graphics/shaders.wgsl')).text()
         });
 
-        // Uniform Buffer
-        // vec2f offset (8 bytes) + vec4f color (16 bytes) = 24 bytes.
-        // Must be aligned to 16 bytes. So 32 bytes total size?
-        // wgsl struct alignment: vec2 (8), vec4 (16). 
-        // struct { offset: vec2, color: vec4 } -> offset at 0, color at 16 (align 16). Size 32.
-        this.uniformBufferSize = 32;
-        this.uniformBuffer = this.device.createBuffer({
-            size: this.uniformBufferSize,
-            usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
-        });
+        // Uniform Buffer: MVP (64 bytes) + Color (16 bytes) = 80 bytes.
+        // Aligned to 256 for dynamic offset.
 
         const bindGroupLayout = this.device.createBindGroupLayout({
             entries: [{
                 binding: 0,
                 visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT,
-                buffer: { type: "uniform" }
-            }]
-        });
-
-        this.bindGroup = this.device.createBindGroup({
-            layout: bindGroupLayout,
-            entries: [{
-                binding: 0,
-                resource: { buffer: this.uniformBuffer }
+                buffer: { type: "uniform", hasDynamicOffset: true, minBindingSize: 80 }
             }]
         });
 
@@ -68,105 +61,103 @@ export class Renderer {
         });
 
         this.pipeline = this.device.createRenderPipeline({
-            label: "Triangle Pipeline",
+            label: "3D Pipeline",
             layout: pipelineLayout,
             vertex: {
                 module: shaderModule,
                 entryPoint: "vs_main",
+                buffers: [{
+                    arrayStride: 24, // 3 pos + 3 normal * 4 bytes
+                    attributes: [
+                        { shaderLocation: 0, offset: 0, format: "float32x3" }, // Position
+                        { shaderLocation: 1, offset: 12, format: "float32x3" }, // Normal
+                    ]
+                }]
             },
             fragment: {
                 module: shaderModule,
                 entryPoint: "fs_main",
-                targets: [{
-                    format: this.format
-                }]
+                targets: [{ format: this.format }]
             },
             primitive: {
-                topology: "triangle-list"
+                topology: "triangle-list",
+                cullMode: "none",
+            },
+            depthStencil: {
+                depthWriteEnabled: true,
+                depthCompare: "less",
+                format: "depth24plus",
             }
+        });
+
+        // Create a shared uniform buffer for many objects
+        this.uniformBufferSize = 256 * 1000; // Support 1000 objects
+        this.uniformBuffer = this.device.createBuffer({
+            size: this.uniformBufferSize,
+            usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
+        });
+
+        this.bindGroup = this.device.createBindGroup({
+            layout: bindGroupLayout,
+            entries: [{
+                binding: 0,
+                resource: {
+                    buffer: this.uniformBuffer,
+                    size: 80, // Size of one struct
+                }
+            }]
         });
     }
 
-    beginFrame() {
-        if (!this.device || !this.context) return null;
-        const commandEncoder = this.device.createCommandEncoder();
-        const textureView = this.context.getCurrentTexture().createView();
-
-        const renderPassDescriptor = {
-            colorAttachments: [{
-                view: textureView,
-                clearValue: { r: 0.1, g: 0.1, b: 0.1, a: 1.0 },
-                loadOp: "clear",
-                storeOp: "store",
-            }]
-        };
-
-        const passEncoder = commandEncoder.beginRenderPass(renderPassDescriptor);
-        passEncoder.setPipeline(this.pipeline);
-        return { commandEncoder, passEncoder };
-    }
-
-    drawEntity(passEncoder, x, y, r, g, b) {
-        if (!this.pipeline) return;
-
-        // Update uniform buffer
-        // We need a new buffer or offset for each draw call if we want to do it in one pass efficiently?
-        // For simplicity in this "simple" RPG, we will just writeBuffer before each draw.
-        // WAIT: writeBuffer is a queue operation, it happens before/after command execution?
-        // Actually, queue.writeBuffer cannot be interleaved with passEncoder commands in the same submission easily if we use the SAME buffer.
-        // Standard way for dynamic uniforms: use a dynamic offset or multiple buffers.
-        // EASIEST way for this task: create a new bind group for each entity? No, that's heavy.
-        // EASIEST: Use push constants (not fully supported) or just endPass -> writeBuffer -> beginPass (slow but works).
-        // OR: Just use one big buffer and dynamic offsets.
-
-        // Let's try the "End Pass -> Write -> Begin Pass" approach for absolute simplicity, 
-        // even though it's terrible for performance. It guarantees it works without complex buffer management.
-        // Actually, better: use `setBindGroup` with dynamic offsets.
-        // But I need a buffer large enough.
-
-        // Let's stick to: One render pass. But we can't update the SAME uniform buffer in middle of render pass.
-        // So we need a buffer large enough for N entities.
-        // Let's allocate a buffer for 100 entities.
-    }
-
     // Redefining for simplicity: Draw one frame with fixed entities
-    render(entities) {
+    render(entities, camera) {
         if (!this.device || !this.pipeline) return;
 
-        // Prepare data
-        // We need 256 bytes alignment for dynamic offsets usually.
+        // Aspect Ratio
+        const aspect = this.canvas.width / this.canvas.height;
+        const projection = Mat4.perspective(Math.PI / 4, aspect, 0.1, 100.0);
+
+        // View Matrix (Camera)
+        // Camera is at x,y looking at x,y. We need to be up in Z and back in Y?
+        // Top-down view: Camera at (px, py, 10), looking at (px, py, 0). Up is (0, 1, 0).
+        // Isometric-ish: Camera at (px, py-10, 10), looking at (px, py, 0).
+        const view = Mat4.lookAt(
+            [camera.x, camera.y - 8, 12], // Eye
+            [camera.x, camera.y, 0],      // Center
+            [0, 0, 1]                     // Up (Z is up in our world now?)
+        );
+
+        const viewProj = new Mat4().identity().multiply(projection).multiply(view);
+
+        // Prepare Uniform Data
         const alignedSize = 256;
         const data = new Float32Array((alignedSize / 4) * entities.length);
 
         entities.forEach((ent, i) => {
-            const offset = (alignedSize / 4) * i;
-            // x, y
-            data[offset + 0] = ent.x;
-            data[offset + 1] = ent.y;
-            // scale (at byte offset 8, float index 2)
-            data[offset + 2] = ent.scale || 1.0;
-            // padding index 3
+            if (!ent.mesh) return; // Skip if no mesh
 
-            // color r, g, b, a (at byte offset 16, float index 4)
-            data[offset + 4] = ent.color[0];
-            data[offset + 5] = ent.color[1];
-            data[offset + 6] = ent.color[2];
-            data[offset + 7] = 1.0;
+            const offset = (alignedSize / 4) * i;
+
+            // Model Matrix
+            const model = new Mat4();
+            model.translate([ent.x, ent.y, ent.z || 0]);
+            if (ent.scale) model.scale([ent.scale, ent.scale, ent.scale]);
+            // Rotate?
+
+            // MVP = ViewProj * Model
+            const mvp = new Mat4().identity().multiply(viewProj).multiply(model);
+
+            // Copy MVP to buffer
+            data.set(mvp.data, offset);
+
+            // Color
+            data[offset + 16] = ent.color[0];
+            data[offset + 17] = ent.color[1];
+            data[offset + 18] = ent.color[2];
+            data[offset + 19] = 1.0;
         });
 
-        // Resize buffer if needed (skipping for now, assuming fixed max)
-        if (!this.dynamicUniformBuffer || this.dynamicUniformBuffer.size < data.byteLength) {
-            this.dynamicUniformBuffer = this.device.createBuffer({
-                size: Math.max(data.byteLength, 256 * 10), // Min 10 slots
-                usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
-            });
-
-            // Re-create bind groups? No, we need a bind group layout that supports dynamic offsets.
-            // Actually, let's just create a BindGroup PER entity for now if we don't use dynamic offsets.
-            // Or just use dynamic offsets.
-        }
-
-        this.device.queue.writeBuffer(this.dynamicUniformBuffer, 0, data);
+        this.device.queue.writeBuffer(this.uniformBuffer, 0, data);
 
         const commandEncoder = this.device.createCommandEncoder();
         const textureView = this.context.getCurrentTexture().createView();
@@ -177,28 +168,27 @@ export class Renderer {
                 clearValue: { r: 0.1, g: 0.1, b: 0.1, a: 1.0 },
                 loadOp: "clear",
                 storeOp: "store",
-            }]
+            }],
+            depthStencilAttachment: {
+                view: this.depthTexture.createView(),
+                depthClearValue: 1.0,
+                depthLoadOp: "clear",
+                depthStoreOp: "store",
+            }
         };
 
         const passEncoder = commandEncoder.beginRenderPass(renderPassDescriptor);
         passEncoder.setPipeline(this.pipeline);
 
         entities.forEach((ent, i) => {
-            // We need a bind group for this specific offset?
-            // If we use dynamic offsets:
-            const bindGroup = this.device.createBindGroup({
-                layout: this.pipeline.getBindGroupLayout(0),
-                entries: [{
-                    binding: 0,
-                    resource: {
-                        buffer: this.dynamicUniformBuffer,
-                        offset: i * 256,
-                        size: 32 // The actual struct size
-                    }
-                }]
-            });
-            passEncoder.setBindGroup(0, bindGroup);
-            passEncoder.draw(3);
+            if (!ent.mesh) return;
+
+            // Bind Group with dynamic offset
+            passEncoder.setBindGroup(0, this.bindGroup, [i * 256]);
+
+            // Set Vertex Buffer
+            passEncoder.setVertexBuffer(0, ent.mesh.buffer);
+            passEncoder.draw(ent.mesh.vertexCount);
         });
 
         passEncoder.end();

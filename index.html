@@ -11,26 +11,65 @@
 <body>
     <div id="game-container">
         <canvas id="gfx-canvas" width="800" height="600"></canvas>
-        <div id="ui-overlay">
-            <div id="stats-panel">
-                <div id="player-stats">
-                    <div>Lvl: <span id="lvl-val">1</span> | XP: <span id="xp-val">0</span></div>
-                    <div>HP: <span id="hp-val">100</span> | Mana: <span id="mana-val">10</span> | Pots: <span
-                            id="potion-val">0</span></div>
-                    <div style="font-size: 0.8em; color: #aaa;">Str: <span id="str-val">10</span> Dex: <span
-                            id="dex-val">10</span> Vit: <span id="vit-val">10</span> Ene: <span id="ene-val">10</span>
-                    </div>
-                </div>
-                <div id="enemy-stats">Enemy HP: <span id="enemy-hp-val">??</span></div>
+
+        <!-- UI Overlay -->
+        <div id="ui-layer">
+            <!-- Minimap -->
+            <div id="minimap-container">
+                <canvas id="minimap" width="150" height="150"></canvas>
             </div>
+            <!-- Health Globe -->
+            <div class="globe-container left">
+                <div class="globe-fill red" id="hp-fill"></div>
+                <div class="globe-text" id="hp-text">100/100</div>
+            </div>
+
+            <!-- Hotbar -->
+            <div id="hotbar">
+                <div class="slot">
+                    <span class="key">1</span>
+                    <div class="icon potion"></div>
+                    <div class="count" id="potion-count">3</div>
+                </div>
+                <div class="slot">
+                    <span class="key">LMB</span>
+                    <div class="icon sword"></div>
+                </div>
+                <div class="slot">
+                    <span class="key">RMB</span>
+                    <div class="icon fire"></div>
+                </div>
+            </div>
+
+            <!-- Mana Globe -->
+            <div class="globe-container right">
+                <div class="globe-fill blue" id="mana-fill"></div>
+                <div class="globe-text" id="mana-text">20/20</div>
+            </div>
+
+            <!-- XP Bar -->
+            <div id="xp-bar-container">
+                <div id="xp-bar-fill"></div>
+            </div>
+
+            <!-- Combat Log (Simplified) -->
             <div id="log-panel">
                 <ul id="combat-log"></ul>
             </div>
-            <div id="controls">
-                <button id="btn-attack">Attack</button>
-                <button id="btn-heal">Heal</button>
-                <button id="btn-next" style="display:none;">Next Battle</button>
+
+            <!-- Stats Panel (Hidden by default, maybe toggle?) -->
+            <div id="stats-panel">
+                <div>Lvl: <span id="lvl-val">1</span></div>
+                <div>Str: <span id="str-val">10</span></div>
+                <div>Dex: <span id="dex-val">10</span></div>
+                <div>Vit: <span id="vit-val">10</span></div>
+                <div>Ene: <span id="ene-val">10</span></div>
             </div>
+        </div>
+        <div id="controls">
+            <button id="btn-attack">Attack</button>
+            <button id="btn-heal">Heal</button>
+            <button id="btn-next" style="display:none;">Next Battle</button>
         </div>
     </div>
     <script type="module" src="src/main.js"></script>
