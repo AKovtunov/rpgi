@@ -8,6 +8,7 @@ struct Uniforms {
 struct VertexInput {
     @location(0) position: vec3f,
     @location(1) normal: vec3f,
+    @location(2) color: vec3f,
 }
 
 struct VertexOutput {
@@ -23,10 +24,22 @@ fn vs_main(input: VertexInput) -> VertexOutput {
     // Simple directional lighting
     let lightDir = normalize(vec3f(0.5, 1.0, 0.8));
     let diffuse = max(dot(input.normal, lightDir), 0.0);
-    let ambient = 0.3;
+    let ambient = 0.4;
     let lighting = min(diffuse + ambient, 1.0);
     
-    output.color = vec4f(uniforms.color.rgb * lighting, uniforms.color.a);
+    // Mix uniform color (tint) with vertex color
+    let finalColor = input.color * uniforms.color.rgb;
+    
+    // Distance-based Fog
+    let dist = length(output.position.xyz);
+    let fogStart = 50.0;
+    let fogEnd = 200.0;
+    let fogFactor = clamp((dist - fogStart) / (fogEnd - fogStart), 0.0, 1.0);
+    let fogColor = vec3f(0.05, 0.05, 0.05); // Dark grey/black background color
+    
+    let colorWithFog = mix(finalColor * lighting, fogColor, fogFactor);
+    
+    output.color = vec4f(colorWithFog, uniforms.color.a);
     return output;
 }
 

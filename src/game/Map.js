@@ -2,7 +2,7 @@ export class Map {
     constructor(width, height) {
         this.width = width;
         this.height = height;
-        this.tileSize = 0.1; // Size in clip space (approx)
+        this.tileSize = 1.0; // Size in world units
         this.tiles = []; // 0 = Floor, 1 = Wall
         this.rooms = [];
     }

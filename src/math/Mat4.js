@@ -77,17 +77,17 @@ export class Mat4 {
         const yx = y0 * len, yy = y1 * len, yz = y2 * len;
 
         out.data[0] = xx;
-        out.data[1] = xy;
-        out.data[2] = xz;
+        out.data[1] = yx;
+        out.data[2] = zx;
         out.data[3] = 0;
 
-        out.data[4] = yx;
+        out.data[4] = xy;
         out.data[5] = yy;
-        out.data[6] = yz;
+        out.data[6] = zy;
         out.data[7] = 0;
 
-        out.data[8] = zx;
-        out.data[9] = zy;
+        out.data[8] = xz;
+        out.data[9] = yz;
         out.data[10] = zz;
         out.data[11] = 0;
 

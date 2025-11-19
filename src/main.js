@@ -30,20 +30,12 @@ const startRoom = map.rooms[0];
 const startX = (startRoom.x + 1) * map.tileSize;
 const startY = (startRoom.y + 1) * map.tileSize;
 
-const player = new Entity("Hero", 100, 14, 4, 8, startX, startY, [0.0, 1.0, 0.0]);
-player.speed = 0.015;
-player.potions = 3;
-player.cooldown = 0;
-player.maxMana = 20; // Added for mana management
-player.mana = 20;     // Added for mana management
-player.energy = 5;    // Added for projectile damage scaling
-player.z = 0.5; // Lift player up
-player.scale = 0.4;
+
 
 let enemies = [];
 let projectiles = [];
 let level = 1;
-let cubeMesh = null; // Shared mesh
+
 
 function logMessage(msg) {
     const li = document.createElement('li');
@@ -63,13 +55,13 @@ function spawnEnemies() {
             const ex = (room.x + Math.random() * room.w) * map.tileSize;
             const ey = (room.y + Math.random() * room.h) * map.tileSize;
 
-            let enemy = new Entity("Goblin", 20 + (level * 5), 10, 3, 6, ex, ey, [1.0, 0.0, 0.0]);
+            let enemy = new Entity("Goblin", 20 + (level * 5), 10, 3, 6, ex, ey, [1.0, 1.0, 1.0]); // White (uses vertex colors)
             enemy.speed = 0.008 + (level * 0.001);
             enemy.cooldown = 0;
             enemy.experienceValue = 20 + (level * 5);
             enemy.z = 0.5;
             enemy.scale = 0.4;
-            enemy.mesh = cubeMesh; // Assign mesh
+            enemy.mesh = goblinMesh; // Assign goblin mesh
             enemies.push(enemy);
         }
     });
@@ -102,16 +94,54 @@ window.addEventListener('mousemove', (e) => {
     mouse.x = (x / rect.width) * 2 - 1;
     mouse.y = -((y / rect.height) * 2 - 1);
 });
+let zoom = 30; // Default camera height (further out for bigger world)
+// ...
+window.addEventListener('wheel', (e) => {
+    zoom += e.deltaY * 0.05; // Faster zoom
+    zoom = Math.max(10, Math.min(zoom, 100)); // Clamp zoom
+    e.preventDefault();
+}, { passive: false });
 
+// ...
+
+const player = new Entity("Hero", 100, 14, 4, 8, startX, startY, [1.0, 1.0, 1.0]);
+player.speed = 0.15; // 10x speed
+// ...
+player.scale = 0.6; // Fits in 1.0 tile
+
+// ...
+
+
+// ...
+
+
+
+let cubeMesh = null;
+let knightMesh = null;
+let goblinMesh = null;
+
+// ...
 
 // Graphics
 const renderer = new Renderer(canvas);
+
+function resize() {
+    canvas.width = window.innerWidth;
+    canvas.height = window.innerHeight;
+    if (renderer) renderer.resize();
+}
+window.addEventListener('resize', resize);
+resize(); // Initial size
+
 renderer.init().then(() => {
     console.log("WebGPU Initialized");
-    // Create shared mesh
+    // Create meshes
     cubeMesh = Mesh.createCube(renderer.device);
-    player.mesh = cubeMesh;
-    spawnEnemies(); // Respawn to assign mesh
+    knightMesh = Mesh.createKnight(renderer.device);
+    goblinMesh = Mesh.createGoblin(renderer.device);
+
+    player.mesh = knightMesh;
+    spawnEnemies();
 }).catch(err => {
     console.error("WebGPU Init Failed:", err);
     logMessage("Error: WebGPU not supported or failed to initialize.");
@@ -148,6 +178,7 @@ function update() {
     }
 
     // Player Attack (Spacebar) - Melee
+    // Player Attack (Spacebar) - Melee
     if (keys['Space'] && player.cooldown === 0) {
         player.cooldown = 30;
         sound.playAttack();
@@ -156,16 +187,16 @@ function update() {
             const dx = enemy.x - player.x;
             const dy = enemy.y - player.y;
             const dist = Math.sqrt(dx * dx + dy * dy);
-            if (dist < 0.3) {
+            if (dist < 1.5) {
                 const dmg = Dice.d8() + Math.floor(player.strength / 2);
                 enemy.takeDamage(dmg);
                 logMessage(`Hit enemy for ${dmg} damage!`);
                 sound.playHit();
-                particles.emit(enemy.x, enemy.y, [1.0, 0.0, 0.0], 5); // Blood
+                particles.emit(enemy.x, enemy.y, [1.0, 0.0, 0.0], 5);
                 hit = true;
-                // Knockback (with wall check?)
-                let ex = enemy.x + dx * 0.05;
-                let ey = enemy.y + dy * 0.05;
+                // Knockback
+                let ex = enemy.x + dx * 0.1;
+                let ey = enemy.y + dy * 0.1;
                 if (!map.isWall(ex, ey)) {
                     enemy.x = ex;
                     enemy.y = ey;
@@ -181,15 +212,6 @@ function update() {
         player.mana -= 5;
         sound.playFireball();
 
-        // Mouse is in screen space (-1 to 1). Player is in world space.
-        // We need to convert mouse to world space OR player to screen space.
-        // Camera is centered on player.
-        // So ScreenX = WorldX - PlayerX.
-        // MouseX = TargetWorldX - PlayerX.
-        // TargetWorldX = MouseX + PlayerX.
-        // Direction = (MouseX + PlayerX) - PlayerX = MouseX.
-        // So Mouse coords ARE the direction vector relative to player (since player is center of screen)!
-
         let dx = mouse.x;
         let dy = mouse.y;
         const len = Math.sqrt(dx * dx + dy * dy);
@@ -198,9 +220,9 @@ function update() {
             dy /= len;
         }
 
-        const speed = 0.04;
+        const speed = 0.4;
         const p = new Projectile(player.x, player.y, dx * speed, dy * speed, Dice.d6() + player.energy, 120, [1.0, 0.5, 0.0]);
-        p.scale = 0.2; // Smaller projectile
+        p.scale = 0.2;
         p.z = 0.5;
         p.mesh = cubeMesh;
         projectiles.push(p);
@@ -213,31 +235,28 @@ function update() {
         player.potions--;
         const healAmount = Dice.d8() + player.vitality;
         player.heal(healAmount);
-        particles.emit(player.x, player.y, [0.0, 1.0, 0.0], 10); // Heal particles
+        particles.emit(player.x, player.y, [0.0, 1.0, 0.0], 10);
         logMessage(`Used potion. Healed ${healAmount} HP.`);
     }
 
     // Projectiles Logic
-    projectiles.forEach((p, pIdx) => {
+    projectiles.forEach((p) => {
         p.update();
-        particles.emit(p.x, p.y, [1.0, 0.5, 0.0], 1, 0.01, 10); // Trail
-        // Wall collision
+        particles.emit(p.x, p.y, [1.0, 0.5, 0.0], 1, 0.01, 10);
         if (map.isWall(p.x, p.y)) {
             p.isDead = true;
-            particles.emit(p.x, p.y, [0.5, 0.5, 0.5], 5); // Dust
+            particles.emit(p.x, p.y, [0.5, 0.5, 0.5], 5);
         }
-
-        // Check collision with enemies
         enemies.forEach(enemy => {
             if (p.isDead) return;
             const dx = enemy.x - p.x;
             const dy = enemy.y - p.y;
             const dist = Math.sqrt(dx * dx + dy * dy);
-            if (dist < 0.15) {
+            if (dist < 1.0) {
                 enemy.takeDamage(p.damage);
                 logMessage(`Fireball hit for ${p.damage}!`);
                 sound.playHit();
-                particles.emit(enemy.x, enemy.y, [1.0, 0.2, 0.0], 8); // Fire explosion
+                particles.emit(enemy.x, enemy.y, [1.0, 0.2, 0.0], 8);
                 p.isDead = true;
                 enemy.flashTime = 10;
             }
@@ -252,7 +271,7 @@ function update() {
             if (player.experience === 0 && player.level > 1) {
                 logMessage(`LEVEL UP! You are now level ${player.level}. Stats increased!`);
                 sound.playLevelUp();
-                particles.emit(player.x, player.y, [1.0, 1.0, 0.0], 20, 0.05, 60); // Level up particles
+                particles.emit(player.x, player.y, [1.0, 1.0, 0.0], 20, 0.05, 60);
                 player.flashTime = 30;
             }
 
@@ -277,7 +296,6 @@ function update() {
                 logMessage(`Level ${level} started! Generating new dungeon...`);
                 map.generate();
                 spawnEnemies();
-                // Reset player pos? Or find new start room?
                 const startRoom = map.rooms[0];
                 player.x = (startRoom.x + 1) * map.tileSize;
                 player.y = (startRoom.y + 1) * map.tileSize;
@@ -285,19 +303,16 @@ function update() {
             return;
         }
 
-        // Chase Player
+        // Chase
         const dx = player.x - enemy.x;
         const dy = player.y - enemy.y;
         const dist = Math.sqrt(dx * dx + dy * dy);
 
-        if (dist > 0.1) {
+        if (dist > 1.0) {
             let vx = (dx / dist) * enemy.speed;
             let vy = (dy / dist) * enemy.speed;
-
-            // Simple collision check for enemy
             if (!map.isWall(enemy.x + vx, enemy.y)) enemy.x += vx;
             if (!map.isWall(enemy.x, enemy.y + vy)) enemy.y += vy;
-
         } else {
             if (enemy.cooldown === 0) {
                 enemy.cooldown = 60;
@@ -307,8 +322,7 @@ function update() {
                 logMessage(`Enemy hits you!`);
             }
         }
-
-        enemy.update(); // Cooldowns
+        enemy.update();
         if (enemy.cooldown > 0) enemy.cooldown--;
     });
 
@@ -377,19 +391,22 @@ function update() {
 
 }
 
+
 // Game Loop
 function gameLoop() {
     update();
 
     if (renderer.device && cubeMesh) {
         // Camera: Center on player
-        const camera = { x: player.x, y: player.y };
+        const camera = { x: player.x, y: player.y, z: zoom };
 
         // Get visible tiles
         const tiles = map.getRenderableTiles(); // This is heavy, optimize later
 
-        // Filter tiles near player (simple culling)
-        const visibleTiles = tiles.filter(t => Math.abs(t.x - player.x) < 1.5 && Math.abs(t.y - player.y) < 1.5);
+        // Filter tiles near player (dynamic radius based on zoom)
+        // Ensure we render enough tiles to fill the screen at any zoom level
+        const viewRadius = Math.max(20, zoom * 2.0);
+        const visibleTiles = tiles.filter(t => Math.abs(t.x - player.x) < viewRadius && Math.abs(t.y - player.y) < viewRadius);
 
         // Assign mesh to tiles
         visibleTiles.forEach(t => {
@@ -415,16 +432,27 @@ function gameLoop() {
 
         const renderList = [...visibleTiles, player, ...enemies, ...projectiles, ...visibleParticles];
 
-        // Apply flash/dead colors
-        renderList.forEach(ent => {
+        // Create renderable list to avoid mutating entity state
+        const renderableList = renderList.map(ent => {
+            let color = ent.color;
             if (ent.isDead) {
-                ent.color = [0.5, 0.5, 0.5];
+                color = [0.5, 0.5, 0.5];
             } else if (ent.flashTime > 0) {
-                ent.color = [1.0, 1.0, 1.0];
+                color = [1.0, 1.0, 1.0];
             }
+
+            // Return a proxy object for the renderer
+            return {
+                x: ent.x,
+                y: ent.y,
+                z: ent.z || 0,
+                scale: ent.scale || 1,
+                mesh: ent.mesh,
+                color: color
+            };
         });
 
-        renderer.render(renderList, camera);
+        renderer.render(renderableList, camera);
     }
     requestAnimationFrame(gameLoop);
 }

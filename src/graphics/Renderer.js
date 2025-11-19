@@ -27,7 +27,12 @@ export class Renderer {
         this.createDepthTexture();
 
         // Handle resize
-        window.addEventListener('resize', () => this.createDepthTexture());
+        // window.addEventListener('resize', () => this.createDepthTexture());
+    }
+
+    resize() {
+        if (!this.device) return;
+        this.createDepthTexture();
     }
 
     createDepthTexture() {
@@ -67,10 +72,11 @@ export class Renderer {
                 module: shaderModule,
                 entryPoint: "vs_main",
                 buffers: [{
-                    arrayStride: 24, // 3 pos + 3 normal * 4 bytes
+                    arrayStride: 36, // 3 pos + 3 normal + 3 color * 4 bytes
                     attributes: [
                         { shaderLocation: 0, offset: 0, format: "float32x3" }, // Position
                         { shaderLocation: 1, offset: 12, format: "float32x3" }, // Normal
+                        { shaderLocation: 2, offset: 24, format: "float32x3" }, // Color
                     ]
                 }]
             },
@@ -122,9 +128,9 @@ export class Renderer {
         // Top-down view: Camera at (px, py, 10), looking at (px, py, 0). Up is (0, 1, 0).
         // Isometric-ish: Camera at (px, py-10, 10), looking at (px, py, 0).
         const view = Mat4.lookAt(
-            [camera.x, camera.y - 8, 12], // Eye
+            [camera.x, camera.y - (camera.z * 0.8), camera.z], // Eye
             [camera.x, camera.y, 0],      // Center
-            [0, 0, 1]                     // Up (Z is up in our world now?)
+            [0, 0, 1]                     // Up
         );
 
         const viewProj = new Mat4().identity().multiply(projection).multiply(view);

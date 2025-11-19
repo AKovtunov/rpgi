@@ -3,20 +3,21 @@ body {
     background-color: #1a1a1a;
     color: #eee;
     font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
-    display: flex;
-    justify-content: center;
-    align-items: center;
-    height: 100vh;
+    overflow: hidden;
+    /* Prevent scrollbars */
 }
 
 #game-container {
     position: relative;
-    box-shadow: 0 0 20px rgba(0, 0, 0, 0.5);
+    width: 100vw;
+    height: 100vh;
 }
 
 canvas {
     background-color: #2a2a2a;
     display: block;
+    width: 100%;
+    height: 100%;
 }
 
 #ui-overlay {
