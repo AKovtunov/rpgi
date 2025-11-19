@@ -4,6 +4,8 @@ import { Dice } from './game/Dice.js';
 import { Loot } from './game/Loot.js';
 import { Projectile } from './game/Projectile.js';
 import { Map } from './game/Map.js';
+import { SoundSystem } from './game/SoundSystem.js';
+import { ParticleSystem } from './game/ParticleSystem.js';
 
 // UI Elements
 const hpVal = document.getElementById('hp-val');
@@ -18,6 +20,10 @@ const eneVal = document.getElementById('ene-val');
 const enemyHpVal = document.getElementById('enemy-hp-val');
 const combatLog = document.getElementById('combat-log');
 const canvas = document.getElementById('gfx-canvas');
+
+// Systems
+const sound = new SoundSystem();
+const particles = new ParticleSystem();
 
 // Game State
 const map = new Map(30, 30);
@@ -73,12 +79,16 @@ spawnEnemies();
 const keys = {};
 const mouse = { x: 0, y: 0, rightDown: false };
 
-window.addEventListener('keydown', (e) => keys[e.code] = true);
+window.addEventListener('keydown', (e) => {
+    keys[e.code] = true;
+    sound.init(); // Init audio on first interaction
+});
 window.addEventListener('keyup', (e) => keys[e.code] = false);
 // Prevent context menu on right click
 window.addEventListener('contextmenu', (e) => e.preventDefault());
 window.addEventListener('mousedown', (e) => {
     if (e.button === 2) mouse.rightDown = true;
+    sound.init();
 });
 window.addEventListener('mouseup', (e) => {
     if (e.button === 2) mouse.rightDown = false;
@@ -135,6 +145,7 @@ function update() {
     // Player Attack (Spacebar) - Melee
     if (keys['Space'] && player.cooldown === 0) {
         player.cooldown = 30;
+        sound.playAttack();
         let hit = false;
         enemies.forEach(enemy => {
             const dx = enemy.x - player.x;
@@ -144,6 +155,8 @@ function update() {
                 const dmg = Dice.d8() + Math.floor(player.strength / 2);
                 enemy.takeDamage(dmg);
                 logMessage(`Hit enemy for ${dmg} damage!`);
+                sound.playHit();
+                particles.emit(enemy.x, enemy.y, [1.0, 0.0, 0.0], 5); // Blood
                 hit = true;
                 // Knockback (with wall check?)
                 let ex = enemy.x + dx * 0.05;
@@ -161,6 +174,7 @@ function update() {
     if (mouse.rightDown && player.cooldown === 0 && player.mana >= 5) {
         player.cooldown = 20;
         player.mana -= 5;
+        sound.playFireball();
 
         // Mouse is in screen space (-1 to 1). Player is in world space.
         // We need to convert mouse to world space OR player to screen space.
@@ -181,6 +195,7 @@ function update() {
 
         const speed = 0.04;
         const p = new Projectile(player.x, player.y, dx * speed, dy * speed, Dice.d6() + player.energy, 120, [1.0, 0.5, 0.0]);
+        p.scale = 0.5; // Smaller projectile
         projectiles.push(p);
         logMessage("Cast Fireball!");
     }
@@ -191,15 +206,18 @@ function update() {
         player.potions--;
         const healAmount = Dice.d8() + player.vitality;
         player.heal(healAmount);
+        particles.emit(player.x, player.y, [0.0, 1.0, 0.0], 10); // Heal particles
         logMessage(`Used potion. Healed ${healAmount} HP.`);
     }
 
     // Projectiles Logic
     projectiles.forEach((p, pIdx) => {
         p.update();
+        particles.emit(p.x, p.y, [1.0, 0.5, 0.0], 1, 0.01, 10); // Trail
         // Wall collision
         if (map.isWall(p.x, p.y)) {
             p.isDead = true;
+            particles.emit(p.x, p.y, [0.5, 0.5, 0.5], 5); // Dust
         }
 
         // Check collision with enemies
@@ -211,6 +229,8 @@ function update() {
             if (dist < 0.15) {
                 enemy.takeDamage(p.damage);
                 logMessage(`Fireball hit for ${p.damage}!`);
+                sound.playHit();
+                particles.emit(enemy.x, enemy.y, [1.0, 0.2, 0.0], 8); // Fire explosion
                 p.isDead = true;
                 enemy.flashTime = 10;
             }
@@ -224,6 +244,8 @@ function update() {
             player.gainXp(enemy.experienceValue || 20);
             if (player.experience === 0 && player.level > 1) {
                 logMessage(`LEVEL UP! You are now level ${player.level}. Stats increased!`);
+                sound.playLevelUp();
+                particles.emit(player.x, player.y, [1.0, 1.0, 0.0], 20, 0.05, 60); // Level up particles
                 player.flashTime = 30;
             }
 
@@ -273,6 +295,8 @@ function update() {
             if (enemy.cooldown === 0) {
                 enemy.cooldown = 60;
                 player.takeDamage(Dice.d6());
+                sound.playHit();
+                particles.emit(player.x, player.y, [1.0, 0.0, 0.0], 3);
                 logMessage(`Enemy hits you!`);
             }
         }
@@ -280,6 +304,8 @@ function update() {
         enemy.update(); // Cooldowns
         if (enemy.cooldown > 0) enemy.cooldown--;
     });
+
+    particles.update();
 
     // UI Updates
     hpVal.textContent = `${player.hp} / ${player.maxHp}`;
@@ -313,7 +339,10 @@ function gameLoop() {
         // Filter tiles near player (simple culling)
         const visibleTiles = tiles.filter(t => Math.abs(t.x - player.x) < 1.5 && Math.abs(t.y - player.y) < 1.5);
 
-        const renderList = [...visibleTiles, player, ...enemies, ...projectiles];
+        // Get particles
+        const visibleParticles = particles.getRenderableParticles();
+
+        const renderList = [...visibleTiles, player, ...enemies, ...projectiles, ...visibleParticles];
 
         // Adjust positions relative to camera for rendering
         // We can't modify the objects themselves, so we need a way to tell renderer about camera.
@@ -324,7 +353,8 @@ function gameLoop() {
             color: ent.color,
             flashTime: ent.flashTime,
             isDead: ent.isDead,
-            name: ent.name
+            name: ent.name,
+            scale: ent.scale // Pass scale
         }));
 
         // Apply flash/dead colors

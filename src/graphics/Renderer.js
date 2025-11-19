@@ -143,8 +143,11 @@ export class Renderer {
             // x, y
             data[offset + 0] = ent.x;
             data[offset + 1] = ent.y;
-            // padding to 16 bytes for color
-            // color r, g, b, a
+            // scale (at byte offset 8, float index 2)
+            data[offset + 2] = ent.scale || 1.0;
+            // padding index 3
+
+            // color r, g, b, a (at byte offset 16, float index 4)
             data[offset + 4] = ent.color[0];
             data[offset + 5] = ent.color[1];
             data[offset + 6] = ent.color[2];
